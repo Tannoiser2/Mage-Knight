@@ -32,6 +32,7 @@ var _drag_from := Vector2.ZERO
 var _drag_moved := false
 var _grab := Vector3.ZERO
 var _touches := {}
+var tocco := ToccoMappa.new()
 var _pinch_d := 0.0
 var _pinch_a := 0.0
 var _pinch_c := Vector2.ZERO
@@ -156,22 +157,23 @@ func ground_point(sp: Vector2, y := -INF) -> Variant:
 var click_pos := Vector2.ZERO
 
 func handle_input(ev: InputEvent) -> Variant:
-	# ---- touch a due dita
-	if ev is InputEventScreenTouch:
-		if ev.pressed:
-			_touches[ev.index] = ev.position
-		else:
-			_touches.erase(ev.index)
-		if _touches.size() == 2:
-			_pinch_start()
-			_drag_btn = 0
-		return _touches.size() >= 2
-	if ev is InputEventScreenDrag:
-		_touches[ev.index] = ev.position
-		if _touches.size() >= 2:
-			_pinch_update()
-			return true
-		return false
+	# ---- dita: un dito sposta, due dita pizzicano (zoom), girano la vista nello stesso verso delle
+	# dita e, salendo o scendendo insieme, la inclinano; dopo un gesto a due dita il dito rimasto
+	# non sposta la mappa finché non si alzano tutte le dita
+	var gt := tocco.evento(ev)
+	if not gt.is_empty():
+		if gt["clic"]:
+			click_pos = gt["centro"]
+			return "click"
+		if not is_equal_approx(gt["zoom"], 1.0):
+			_zoom_at(gt["centro"], 1.0 / gt["zoom"])
+		# la mappa gira come le dita; dita che salgono: vista più radente (0.004 rad per pixel)
+		rotate_by(rad_to_deg(gt["ruota"]), gt["inclina"] * rad_to_deg(0.004))
+		if gt["sposta"] != Vector2.ZERO:
+			_sposta_dita(gt["centro"] - gt["sposta"], gt["centro"])
+		return true
+	if ToccoMappa.mouse_finto(ev):
+		return false   # il mouse simulato dal tocco non muove la telecamera: il tocco è già gestito sopra
 	if ev is InputEventMouseButton:
 		if ev.button_index == MOUSE_BUTTON_WHEEL_UP and ev.pressed:
 			_zoom_at(ev.position, 0.88)
@@ -255,6 +257,24 @@ func _grab_pan(sp: Vector2) -> void:
 	if g == null:
 		return
 	var d: Vector3 = _grab - g
+	target += Vector3(d.x, 0, d.z)
+	_clamp()
+	_target = target
+	_apply()
+
+
+## Spostamento col dito: il punto del tavolo sotto il dito lo segue.
+func _sposta_dita(da: Vector2, a: Vector2) -> void:
+	_yaw = yaw
+	_pitch = pitch
+	_dist = dist
+	_target = target
+	_apply()
+	var g0 = ground_point(da)
+	var g1 = ground_point(a)
+	if g0 == null or g1 == null:
+		return
+	var d: Vector3 = g0 - g1
 	target += Vector3(d.x, 0, d.z)
 	_clamp()
 	_target = target
